@@ -1,0 +1,662 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BodegaBox - Inventario en la Nube</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    body { background-color: #0f172a; color: #f8fafc; font-family: system-ui, -apple-system, sans-serif; }
+    .glass { background: rgba(30, 41, 59, 0.85); backdrop-filter: blur(10px); border: 1px solid rgba(148, 163, 184, 0.15); }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-thumb { background: #475569; border-radius: 3px; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- APLICACIÓN PRINCIPAL -->
+  <div class="flex-1 flex flex-col">
+    <!-- Barra superior -->
+    <header class="glass sticky top-0 z-30 border-b border-slate-800">
+      <div class="max-w-6xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-2.5">
+          <span class="text-2xl">📦</span>
+          <div>
+            <h1 class="font-bold text-lg leading-tight text-white">BodegaBox</h1>
+            <p id="sessionStatusLabel" class="text-[11px] text-slate-400">Modo invitado (solo lectura)</p>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-2">
+          <button onclick="handleNewBoxClick()"
+            class="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-sm flex items-center gap-1.5 transition cursor-pointer">
+            <span>+</span> Nueva Caja
+          </button>
+
+          <button id="authActionBtn" onclick="openLoginModal()"
+            class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium transition cursor-pointer">
+            Iniciar sesión
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Buscador y filtros -->
+    <main class="max-w-6xl w-full mx-auto px-4 py-6 flex-1">
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-6">
+        <div class="sm:col-span-2 relative">
+          <input type="text" id="searchInput" oninput="renderBoxes()"
+            placeholder="Buscar por código (ej. C-001), título o contenido..."
+            class="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white placeholder-slate-400 focus:outline-none focus:border-amber-500" />
+          <span class="absolute left-3.5 top-2.5 text-slate-400 text-sm">🔍</span>
+        </div>
+        <div>
+          <select id="locationFilter" onchange="renderBoxes()"
+            class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-amber-500">
+            <option value="">Todas las ubicaciones</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Estado / Contador -->
+      <div class="flex items-center justify-between mb-4 text-xs text-slate-400">
+        <span id="statsLabel">Cargando inventario...</span>
+        <button onclick="loadBoxes()" class="text-amber-400 hover:underline cursor-pointer">Actualizar</button>
+      </div>
+
+      <!-- Grilla de cajas -->
+      <div id="boxesGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+
+      <!-- Estado vacío -->
+      <div id="emptyState" class="hidden text-center py-16">
+        <div class="text-4xl mb-3">📭</div>
+        <p class="text-slate-300 font-medium">No se encontraron cajas</p>
+        <p class="text-xs text-slate-500 mt-1">Prueba con otro término o inicia sesión para agregar cajas.</p>
+      </div>
+    </main>
+  </div>
+
+  <!-- MODAL LOGIN -->
+  <div id="loginModal" class="fixed inset-0 z-50 bg-black/80 hidden items-center justify-center p-4">
+    <div class="glass w-full max-w-md rounded-2xl p-6 sm:p-7 shadow-2xl">
+      <div class="flex items-center justify-between mb-5">
+        <div class="flex items-center gap-3">
+          <div class="w-10 h-10 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400 text-xl">
+            🔐
+          </div>
+          <div>
+            <h2 class="text-lg font-bold text-white">Acceso Administrador</h2>
+            <p id="loginSubtitle" class="text-xs text-slate-400">Inicia sesión para agregar o editar cajas</p>
+          </div>
+        </div>
+        <button onclick="closeLoginModal()" class="text-slate-400 hover:text-white text-2xl leading-none cursor-pointer">&times;</button>
+      </div>
+
+      <form id="loginForm" class="space-y-4">
+        <div>
+          <label class="block text-xs font-medium text-slate-300 mb-1">Correo electrónico</label>
+          <input type="email" id="loginEmail" required placeholder="tu@correo.com"
+            class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900/90 border border-slate-700 text-white text-sm focus:outline-none focus:border-amber-500" />
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-300 mb-1">Contraseña</label>
+          <input type="password" id="loginPassword" required placeholder="••••••••"
+            class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900/90 border border-slate-700 text-white text-sm focus:outline-none focus:border-amber-500" />
+        </div>
+        <p id="loginError" class="text-xs text-rose-400 hidden"></p>
+        <div class="flex gap-2 pt-1">
+          <button type="button" onclick="closeLoginModal()"
+            class="w-1/3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-sm cursor-pointer">
+            Cancelar
+          </button>
+          <button type="submit" id="loginBtn"
+            class="w-2/3 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-sm transition cursor-pointer">
+            Entrar
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL CREAR / EDITAR CAJA -->
+  <div id="boxModal" class="fixed inset-0 z-40 bg-black/75 hidden items-center justify-center p-4 overflow-y-auto">
+    <div class="glass w-full max-w-lg rounded-2xl p-6 my-8 shadow-2xl">
+      <div class="flex items-center justify-between mb-4">
+        <h2 id="modalTitle" class="text-lg font-bold text-white">Nueva Caja</h2>
+        <button onclick="closeBoxModal()" class="text-slate-400 hover:text-white text-xl cursor-pointer">&times;</button>
+      </div>
+
+      <form id="boxForm" class="space-y-4">
+        <input type="hidden" id="editBoxId" />
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-300 mb-1">Código *</label>
+            <input type="text" id="boxCode" required placeholder="C-001"
+              class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-amber-400 font-mono uppercase focus:outline-none focus:border-amber-500" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-300 mb-1">Ubicación / Estante</label>
+            <input type="text" id="boxLocation" placeholder="Ej. Estante A, Piso 2"
+              class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-amber-500" />
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-300 mb-1">Nombre / Categoría de la caja *</label>
+          <input type="text" id="boxTitle" required placeholder="Ej. Herramientas eléctricas y cables"
+            class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-amber-500" />
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-300 mb-1">Contenido detallado</label>
+          <textarea id="boxContent" rows="3" placeholder="Anota cada objeto para encontrarlo fácil al buscar..."
+            class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-amber-500"></textarea>
+        </div>
+
+        <!-- Fotos -->
+        <div>
+          <label class="block text-xs font-medium text-slate-300 mb-1.5">Fotos del contenido</label>
+          <label class="flex flex-col items-center justify-center w-full py-4 px-3 border-2 border-dashed border-slate-700 hover:border-amber-500/60 rounded-xl cursor-pointer bg-slate-900/50 transition">
+            <span class="text-xl mb-1">📷</span>
+            <span class="text-xs text-slate-300 font-medium">Tomar foto o elegir de galería</span>
+            <span class="text-[11px] text-slate-500">Se comprimen automáticamente</span>
+            <input type="file" id="photoInput" accept="image/*" multiple class="hidden" onchange="handlePhotoSelect(event)" />
+          </label>
+
+          <!-- Previsualización de fotos existentes + nuevas -->
+          <div id="photoPreviewGrid" class="grid grid-cols-4 gap-2 mt-3"></div>
+        </div>
+
+        <p id="saveError" class="text-xs text-rose-400 hidden"></p>
+
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" onclick="closeBoxModal()"
+            class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-sm cursor-pointer">
+            Cancelar
+          </button>
+          <button type="submit" id="saveBoxBtn"
+            class="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-sm cursor-pointer">
+            Guardar Caja
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL DETALLE DE CAJA -->
+  <div id="detailModal" class="fixed inset-0 z-40 bg-black/80 hidden items-center justify-center p-4 overflow-y-auto">
+    <div class="glass w-full max-w-2xl rounded-2xl p-6 my-8 shadow-2xl">
+      <div class="flex items-start justify-between gap-3 mb-4">
+        <div>
+          <div class="flex items-center gap-2 mb-1">
+            <span id="detailCode" class="px-2.5 py-0.5 rounded-md bg-amber-500/20 text-amber-400 font-mono text-xs font-bold"></span>
+            <span id="detailLocation" class="text-xs text-slate-400"></span>
+          </div>
+          <h2 id="detailTitle" class="text-xl font-bold text-white"></h2>
+        </div>
+        <button onclick="closeDetailModal()" class="text-slate-400 hover:text-white text-2xl leading-none cursor-pointer">&times;</button>
+      </div>
+
+      <div class="bg-slate-900/80 rounded-xl p-3.5 border border-slate-800 mb-4">
+        <p class="text-[11px] uppercase tracking-wider text-slate-500 mb-1">Contenido registrado</p>
+        <p id="detailContent" class="text-sm text-slate-200 whitespace-pre-line"></p>
+      </div>
+
+      <div id="detailPhotosSection" class="mb-5">
+        <p class="text-[11px] uppercase tracking-wider text-slate-500 mb-2">Fotos (toca para ampliar)</p>
+        <div id="detailPhotosGrid" class="grid grid-cols-2 sm:grid-cols-3 gap-2.5"></div>
+      </div>
+
+      <div class="flex flex-wrap justify-between items-center gap-2 pt-3 border-t border-slate-800">
+        <!-- Botones solo visibles si inició sesión -->
+        <div id="adminDetailActions" class="hidden flex gap-2">
+          <button id="deleteBoxBtn" class="px-3.5 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 text-xs font-medium cursor-pointer">
+            Eliminar caja
+          </button>
+          <button id="editFromDetailBtn" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-medium cursor-pointer">
+            Editar caja
+          </button>
+        </div>
+        <span id="guestDetailHint" class="text-[11px] text-slate-500">Inicia sesión para editar o eliminar</span>
+
+        <button onclick="closeDetailModal()" class="px-4 py-2 rounded-xl bg-amber-500 text-slate-950 text-xs font-semibold cursor-pointer ml-auto">
+          Cerrar
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- VISOR PANTALLA COMPLETA -->
+  <div id="lightbox" onclick="this.classList.add('hidden')" class="fixed inset-0 z-50 bg-black/95 hidden flex items-center justify-center p-4 cursor-zoom-out">
+    <img id="lightboxImg" src="" class="max-h-[90vh] max-w-[95vw] rounded-lg object-contain" />
+  </div>
+
+  <script>
+    const SUPABASE_URL = 'https://maarekwozqvgdblazozk.supabase.co';
+    const SUPABASE_KEY = 'sb_publishable_OkuFW0ivYYurDRdQTlbxUw_ziyemb11';
+    const BUCKET_NAME = 'fotos-bodega';
+
+    const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+    let currentUser = null;
+    let openBoxModalAfterLogin = false;
+    let allBoxes = [];
+    let currentExistingPhotos = [];
+    let pendingNewFiles = [];
+
+    // --- SESIÓN Y MODO INVITADO ---
+    async function initApp() {
+      const { data: { session } } = await db.auth.getSession();
+      updateAuthUI(session ? session.user : null);
+      await loadBoxes();
+    }
+
+    function updateAuthUI(user) {
+      currentUser = user;
+      const statusLabel = document.getElementById('sessionStatusLabel');
+      const authBtn = document.getElementById('authActionBtn');
+
+      if (user) {
+        statusLabel.textContent = `Conectado: ${user.email}`;
+        statusLabel.classList.replace('text-slate-400', 'text-emerald-400');
+        authBtn.textContent = 'Cerrar sesión';
+        authBtn.onclick = logout;
+      } else {
+        statusLabel.textContent = 'Modo invitado (solo lectura)';
+        statusLabel.classList.replace('text-emerald-400', 'text-slate-400');
+        authBtn.textContent = 'Iniciar sesión';
+        authBtn.onclick = () => openLoginModal(false);
+      }
+    }
+
+    function handleNewBoxClick() {
+      if (currentUser) {
+        openBoxModal();
+      } else {
+        openLoginModal(true);
+      }
+    }
+
+    function openLoginModal(wantsToCreateBox = false) {
+      openBoxModalAfterLogin = wantsToCreateBox;
+      document.getElementById('loginError').classList.add('hidden');
+      document.getElementById('loginSubtitle').textContent = wantsToCreateBox
+        ? 'Inicia sesión para poder añadir una caja nueva'
+        : 'Inicia sesión para administrar el inventario';
+      const modal = document.getElementById('loginModal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function closeLoginModal() {
+      openBoxModalAfterLogin = false;
+      const modal = document.getElementById('loginModal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    document.getElementById('loginForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const email = document.getElementById('loginEmail').value.trim();
+      const password = document.getElementById('loginPassword').value;
+      const errEl = document.getElementById('loginError');
+      const btn = document.getElementById('loginBtn');
+
+      errEl.classList.add('hidden');
+      btn.disabled = true;
+      btn.textContent = 'Ingresando...';
+
+      const { data, error } = await db.auth.signInWithPassword({ email, password });
+      btn.disabled = false;
+      btn.textContent = 'Entrar';
+
+      if (error) {
+        errEl.textContent = 'Correo o contraseña incorrectos.';
+        errEl.classList.remove('hidden');
+      } else {
+        const shouldOpenBox = openBoxModalAfterLogin;
+        updateAuthUI(data.user);
+        closeLoginModal();
+        if (shouldOpenBox) {
+          openBoxModal();
+        }
+      }
+    });
+
+    async function logout() {
+      await db.auth.signOut();
+      updateAuthUI(null);
+    }
+
+    // --- CARGAR Y RENDERIZAR CAJAS ---
+    async function loadBoxes() {
+      document.getElementById('statsLabel').textContent = 'Sincronizando...';
+      const { data, error } = await db
+        .from('cajas')
+        .select('*')
+        .order('codigo', { ascending: true });
+
+      if (error) {
+        document.getElementById('statsLabel').textContent = 'Error al cargar: ' + error.message;
+        return;
+      }
+
+      allBoxes = data || [];
+      updateLocationFilter();
+      renderBoxes();
+    }
+
+    function updateLocationFilter() {
+      const select = document.getElementById('locationFilter');
+      const current = select.value;
+      const locations = [...new Set(allBoxes.map(b => b.ubicacion).filter(Boolean))].sort();
+      select.innerHTML = '<option value="">Todas las ubicaciones</option>' +
+        locations.map(loc => `<option value="${escapeHtml(loc)}">${escapeHtml(loc)}</option>`).join('');
+      select.value = current;
+    }
+
+    function renderBoxes() {
+      const q = document.getElementById('searchInput').value.trim().toLowerCase();
+      const loc = document.getElementById('locationFilter').value;
+
+      const filtered = allBoxes.filter(box => {
+        const matchLoc = !loc || box.ubicacion === loc;
+        const matchText = !q ||
+          (box.codigo && box.codigo.toLowerCase().includes(q)) ||
+          (box.titulo && box.titulo.toLowerCase().includes(q)) ||
+          (box.contenido && box.contenido.toLowerCase().includes(q)) ||
+          (box.ubicacion && box.ubicacion.toLowerCase().includes(q));
+        return matchLoc && matchText;
+      });
+
+      document.getElementById('statsLabel').textContent =
+        `${filtered.length} de ${allBoxes.length} cajas mostradas`;
+
+      const grid = document.getElementById('boxesGrid');
+      const empty = document.getElementById('emptyState');
+
+      if (filtered.length === 0) {
+        grid.innerHTML = '';
+        empty.classList.remove('hidden');
+        return;
+      }
+
+      empty.classList.add('hidden');
+      grid.innerHTML = filtered.map(box => {
+        const fotos = Array.isArray(box.fotos) ? box.fotos : [];
+        const thumb = fotos[0]
+          ? `<img src="${fotos[0]}" class="w-full h-40 object-cover" loading="lazy" />`
+          : `<div class="w-full h-40 bg-slate-900 flex items-center justify-center text-slate-600 text-3xl">📦</div>`;
+
+        return `
+          <div onclick="openDetailModal(${box.id})"
+            class="glass rounded-2xl overflow-hidden hover:border-amber-500/50 transition cursor-pointer flex flex-col">
+            <div class="relative">
+              ${thumb}
+              <span class="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-lg bg-slate-950/85 border border-amber-500/40 text-amber-400 font-mono text-xs font-bold">
+                ${escapeHtml(box.codigo)}
+              </span>
+              ${fotos.length > 1 ? `<span class="absolute bottom-2 right-2 px-2 py-0.5 rounded-md bg-black/75 text-[11px] text-white">📷 ${fotos.length}</span>` : ''}
+            </div>
+            <div class="p-4 flex-1 flex flex-col">
+              <div class="flex items-center justify-between gap-2 mb-1">
+                <h3 class="font-bold text-white text-base truncate">${escapeHtml(box.titulo)}</h3>
+              </div>
+              ${box.ubicacion ? `<p class="text-xs text-amber-400/90 mb-2">📍 ${escapeHtml(box.ubicacion)}</p>` : ''}
+              <p class="text-xs text-slate-400 line-clamp-2 flex-1">${escapeHtml(box.contenido || 'Sin descripción detallada')}</p>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    // --- COMPRESIÓN DE IMÁGENES ---
+    function compressImage(file, maxWidth = 1280, quality = 0.78) {
+      return new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onload = (e) => {
+          const img = new Image();
+          img.onload = () => {
+            const canvas = document.createElement('canvas');
+            let width = img.width;
+            let height = img.height;
+            if (width > maxWidth) {
+              height = Math.round((height * maxWidth) / width);
+              width = maxWidth;
+            }
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, width, height);
+            canvas.toBlob((blob) => {
+              resolve({ blob, previewUrl: URL.createObjectURL(blob) });
+            }, 'image/jpeg', quality);
+          };
+          img.src = e.target.result;
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    async function handlePhotoSelect(event) {
+      const files = Array.from(event.target.files);
+      for (const file of files) {
+        const compressed = await compressImage(file);
+        pendingNewFiles.push(compressed);
+      }
+      event.target.value = '';
+      renderPhotoPreviews();
+    }
+
+    function renderPhotoPreviews() {
+      const grid = document.getElementById('photoPreviewGrid');
+      const existingHtml = currentExistingPhotos.map((url, idx) => `
+        <div class="relative aspect-square rounded-lg overflow-hidden border border-slate-700">
+          <img src="${url}" class="w-full h-full object-cover" />
+          <button type="button" onclick="removeExistingPhoto(${idx})"
+            class="absolute top-1 right-1 w-5 h-5 rounded-full bg-rose-600 text-white text-xs flex items-center justify-center cursor-pointer">&times;</button>
+        </div>
+      `).join('');
+
+      const newHtml = pendingNewFiles.map((item, idx) => `
+        <div class="relative aspect-square rounded-lg overflow-hidden border border-amber-500/60">
+          <img src="${item.previewUrl}" class="w-full h-full object-cover" />
+          <button type="button" onclick="removePendingPhoto(${idx})"
+            class="absolute top-1 right-1 w-5 h-5 rounded-full bg-rose-600 text-white text-xs flex items-center justify-center cursor-pointer">&times;</button>
+        </div>
+      `).join('');
+
+      grid.innerHTML = existingHtml + newHtml;
+    }
+
+    function removeExistingPhoto(idx) {
+      currentExistingPhotos.splice(idx, 1);
+      renderPhotoPreviews();
+    }
+
+    function removePendingPhoto(idx) {
+      URL.revokeObjectURL(pendingNewFiles[idx].previewUrl);
+      pendingNewFiles.splice(idx, 1);
+      renderPhotoPreviews();
+    }
+
+    // --- MODAL CREAR / EDITAR ---
+    function suggestNextCode() {
+      const nums = allBoxes
+        .map(b => parseInt((b.codigo || '').replace(/\D/g, ''), 10))
+        .filter(n => !isNaN(n));
+      const next = nums.length ? Math.max(...nums) + 1 : 1;
+      return 'C-' + String(next).padStart(3, '0');
+    }
+
+    function openBoxModal(box = null) {
+      if (!currentUser) {
+        openLoginModal(true);
+        return;
+      }
+
+      document.getElementById('saveError').classList.add('hidden');
+      pendingNewFiles = [];
+
+      if (box) {
+        document.getElementById('modalTitle').textContent = 'Editar Caja';
+        document.getElementById('editBoxId').value = box.id;
+        document.getElementById('boxCode').value = box.codigo;
+        document.getElementById('boxLocation').value = box.ubicacion || '';
+        document.getElementById('boxTitle').value = box.titulo;
+        document.getElementById('boxContent').value = box.contenido || '';
+        currentExistingPhotos = Array.isArray(box.fotos) ? [...box.fotos] : [];
+      } else {
+        document.getElementById('modalTitle').textContent = 'Nueva Caja';
+        document.getElementById('editBoxId').value = '';
+        document.getElementById('boxCode').value = suggestNextCode();
+        document.getElementById('boxLocation').value = '';
+        document.getElementById('boxTitle').value = '';
+        document.getElementById('boxContent').value = '';
+        currentExistingPhotos = [];
+      }
+
+      renderPhotoPreviews();
+      const modal = document.getElementById('boxModal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function closeBoxModal() {
+      const modal = document.getElementById('boxModal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    document.getElementById('boxForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById('saveBoxBtn');
+      const errEl = document.getElementById('saveError');
+      errEl.classList.add('hidden');
+      btn.disabled = true;
+      btn.textContent = 'Subiendo...';
+
+      try {
+        const editId = document.getElementById('editBoxId').value;
+        const codigo = document.getElementById('boxCode').value.trim().toUpperCase();
+        const ubicacion = document.getElementById('boxLocation').value.trim();
+        const titulo = document.getElementById('boxTitle').value.trim();
+        const contenido = document.getElementById('boxContent').value.trim();
+
+        const uploadedUrls = [...currentExistingPhotos];
+        for (const item of pendingNewFiles) {
+          const fileName = `${codigo}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.jpg`;
+          const { error: uploadErr } = await db.storage
+            .from(BUCKET_NAME)
+            .upload(fileName, item.blob, { contentType: 'image/jpeg' });
+
+          if (uploadErr) throw uploadErr;
+
+          const { data: pub } = db.storage.from(BUCKET_NAME).getPublicUrl(fileName);
+          uploadedUrls.push(pub.publicUrl);
+        }
+
+        const payload = { codigo, ubicacion, titulo, contenido, fotos: uploadedUrls };
+
+        if (editId) {
+          const { error } = await db.from('cajas').update(payload).eq('id', editId);
+          if (error) throw error;
+        } else {
+          const { error } = await db.from('cajas').insert([payload]);
+          if (error) throw error;
+        }
+
+        closeBoxModal();
+        await loadBoxes();
+      } catch (err) {
+        errEl.textContent = err.message.includes('unique')
+          ? 'Ya existe una caja con ese código.'
+          : 'Error al guardar: ' + err.message;
+        errEl.classList.remove('hidden');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Guardar Caja';
+      }
+    });
+
+    // --- DETALLE Y ELIMINACIÓN ---
+    function openDetailModal(id) {
+      const box = allBoxes.find(b => b.id === id);
+      if (!box) return;
+
+      document.getElementById('detailCode').textContent = box.codigo;
+      document.getElementById('detailLocation').textContent = box.ubicacion ? `📍 ${box.ubicacion}` : '';
+      document.getElementById('detailTitle').textContent = box.titulo;
+      document.getElementById('detailContent').textContent = box.contenido || 'Sin contenido detallado.';
+
+      const fotos = Array.isArray(box.fotos) ? box.fotos : [];
+      const photosGrid = document.getElementById('detailPhotosGrid');
+      const photosSec = document.getElementById('detailPhotosSection');
+
+      if (fotos.length > 0) {
+        photosSec.classList.remove('hidden');
+        photosGrid.innerHTML = fotos.map(url => `
+          <img src="${url}" onclick="openLightbox('${url}')"
+            class="w-full h-32 object-cover rounded-xl border border-slate-700 hover:border-amber-400 cursor-zoom-in transition" />
+        `).join('');
+      } else {
+        photosSec.classList.add('hidden');
+      }
+
+      const adminActions = document.getElementById('adminDetailActions');
+      const guestHint = document.getElementById('guestDetailHint');
+
+      if (currentUser) {
+        adminActions.classList.remove('hidden');
+        guestHint.classList.add('hidden');
+        document.getElementById('editFromDetailBtn').onclick = () => {
+          closeDetailModal();
+          openBoxModal(box);
+        };
+        document.getElementById('deleteBoxBtn').onclick = () => deleteBox(box);
+      } else {
+        adminActions.classList.add('hidden');
+        guestHint.classList.remove('hidden');
+      }
+
+      const modal = document.getElementById('detailModal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function closeDetailModal() {
+      const modal = document.getElementById('detailModal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    async function deleteBox(box) {
+      if (!confirm(`¿Seguro que quieres eliminar la caja ${box.codigo}?`)) return;
+      const { error } = await db.from('cajas').delete().eq('id', box.id);
+      if (error) {
+        alert('No se pudo eliminar: ' + error.message);
+        return;
+      }
+      closeDetailModal();
+      await loadBoxes();
+    }
+
+    function openLightbox(url) {
+      document.getElementById('lightboxImg').src = url;
+      document.getElementById('lightbox').classList.remove('hidden');
+    }
+
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    initApp();
+  </script>
+</body>
+</html>
